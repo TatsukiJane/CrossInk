@@ -9,14 +9,15 @@
 #include "activities/Activity.h"
 
 #if CROSSINK_APP_CAP_TOUCH
-// Full-screen view of a book image. Each tap zooms in around the finger, a drag pans, and the tap after the last zoom
-// step returns to the page. Back and the Home key return at any point.
+// Full-screen view of a book image. A tap zooms in around the finger, a drag pans, and the next tap returns to the
+// page. Back and the Home key return at any point.
 class ImageZoomActivity final : public Activity {
  public:
   ImageZoomActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const ImageBlock& image)
       : Activity("ImageZoom", renderer, mappedInput), image(image) {}
 
   void onEnter() override;
+  void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
   bool isReaderActivity() const override { return true; }
@@ -25,10 +26,11 @@ class ImageZoomActivity final : public Activity {
   bool blocksGlobalInput() const override;
 
  private:
-  static constexpr int MAX_LEVEL = 2;  // each level doubles the full-screen size
+  static constexpr int MAX_LEVEL = 1;  // full screen, then ImageZoomGeometry::zoomed()
   static constexpr int DRAG_SLOP_PX = 28;
 
   bool loadLevel();
+  bool buildPanelImage();
   void panTo(int x, int y);
 
   ImageBlock image;
@@ -42,7 +44,7 @@ class ImageZoomActivity final : public Activity {
   int pannedToX = 0;
   int pannedToY = 0;
 
-  // Written by the main loop; a drag draws fast black-and-white frames.
+  // Written by the main loop; a drag draws fast black-and-white frames, pale ones where the panel has motion frames.
   std::atomic<bool> dragging{false};
   // Written by the render task; the main loop then closes the viewer.
   std::atomic<bool> failed{false};
@@ -56,7 +58,13 @@ class ImageZoomActivity final : public Activity {
   ImageZoomGeometry::Size size;
   int originX = 0;
   int originY = 0;
-  // Packed 2-bit image at the current zoom, so panning never decodes. 4x of a 480x800 screen needs 1.5 MB of PSRAM.
+  // Packed 2-bit image at the current zoom, so panning never decodes. Zoomed on a 480x800 screen: up to 216 KB.
   HeapByteBuffer pixels;
+  // The zoomed image again, dithered to 1 bit and rotated as panel memory is, so a drag frame is a row copy instead
+  // of dithering every pixel: up to 108 KB. Empty at full-screen size and after a failed allocation.
+  HeapByteBuffer panelImage;
+  ImageZoomGeometry::Size panelImageSize;
+  // Motion frames are on the panel: the next ordinary refresh must follow HalDisplay::endMotion().
+  bool inMotion = false;
 };
 #endif

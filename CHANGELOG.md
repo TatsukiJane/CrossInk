@@ -2,7 +2,8 @@
 
 ### Added
 
-- On touch devices, tap an EPUB image to open it full screen. Further taps zoom to 2x and 4x, dragging moves the zoomed image, and another tap or Back returns to the page.
+- On touch devices, tap an EPUB image to open it full screen. A second tap zooms in 1.5x, dragging moves the zoomed image, and another tap or Back returns to the page.
+- On the X4 Pro, a zoomed image follows the finger several times faster: it is drawn pale while it moves and returns to full quality when the finger lifts.
 - A new firmware now proves itself before it is kept. If it crashes or freezes before you have pressed or touched anything, the next start returns to the previous version.
 - Hold Power for 15 seconds to restart a frozen reader.
 
