@@ -3,6 +3,7 @@
 #if CROSSINK_APP_CAP_TOUCH
 #include <Epub/converters/ImageToFramebufferDecoder.h>
 #include <GfxRenderer.h>
+#include <HalDisplay.h>
 #include <I18n.h>
 #include <Logging.h>
 
@@ -17,6 +18,13 @@
 void ImageZoomActivity::onEnter() {
   Activity::onEnter();
   requestUpdate();
+}
+
+void ImageZoomActivity::onExit() {
+  // Leaving in the middle of a drag: the page under the viewer then starts from a clean refresh.
+  if (inMotion) display.endMotion();
+  inMotion = false;
+  Activity::onExit();
 }
 
 bool ImageZoomActivity::blocksGlobalInput() const {
@@ -162,6 +170,13 @@ void ImageZoomActivity::render(RenderLock&&) {
     return;
   }
 
+  // One reading for the whole frame: the main loop sets the flag without the lock when a drag starts.
+  const bool drag = dragging;
+  if (!drag && inMotion) {
+    display.endMotion();
+    inMotion = false;
+  }
+
   const auto drawFrame = [this](const bool grayscale, bool) {
     ImageBlock::drawPixels(renderer, pixels.get(), size.width, size.height, originX, originY, grayscale);
     if (renderer.getRenderMode() == GfxRenderer::BW) {
@@ -169,22 +184,26 @@ void ImageZoomActivity::render(RenderLock&&) {
     }
     return true;
   };
-  if (SETTINGS.imageGrayscale && !dragging) {
+  if (SETTINGS.imageGrayscale && !drag) {
     renderImageViewerGrayscale(renderer, drawFrame);
     return;
   }
   renderer.setRenderMode(GfxRenderer::BW);
   renderer.clearScreen();
-  if (dragging && panelImage) {
+  if (drag && panelImage) {
     const ImageZoomGeometry::Size panel{renderer.getDisplayWidth(), renderer.getDisplayHeight()};
     const auto at = ImageZoomGeometry::panelPlacement(renderer.getOrientation(), size, originX, originY, panel);
     ImageZoomGeometry::blitBits(renderer.getFrameBuffer(), renderer.getDisplayWidthBytes(), panel, panelImage.get(),
                                 (panelImageSize.width + 7) / 8, panelImageSize, at.x, at.y);
+    if (display.displayMotionFrame(renderer.getFrameBuffer())) {
+      inMotion = true;
+      return;
+    }
   } else {
     drawFrame(false, true);
   }
   // The frame before a drag left panel memory matching the screen, so drag frames skip the resync.
-  if (!dragging) renderer.cleanupGrayscaleWithFrameBuffer();
+  if (!drag) renderer.cleanupGrayscaleWithFrameBuffer();
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 #endif

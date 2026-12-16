@@ -647,7 +647,9 @@ are configured independently and both default to **Tap & Swipe**:
 Tap an image in an EPUB to open it full screen. Tap again to zoom in 1.5x around
 your finger; drag to move around the zoomed image. Tap once more, or press
 **Back** or the Home key, to return to the page. Swipes and buttons still turn
-pages that are filled by an image.
+pages that are filled by an image. On the X4 Pro the image is drawn pale while
+you drag, so that it keeps up with your finger, and returns to full quality
+when you lift it. In Night Mode it moves at the ordinary refresh speed.
 
 Swipe left for the next page when **Next Page** allows swipes, or swipe right
 for the previous page when **Previous Page** allows swipes. In right-to-left

@@ -134,6 +134,13 @@ class HalDisplay {
   bool shouldSkipImageBlanking() const;
   bool supportsStripGrayscale() const;
 
+  // Shows a 1-bit frame laid out as the frame buffer with a waveform several times shorter than FAST_REFRESH, for
+  // content that follows a finger. Every pixel is pushed toward its color on each frame: a moving image is pale and
+  // sharpens where it rests. Returns false and draws nothing when the panel has no such mode (use displayBuffer()).
+  // After the last frame call endMotion(); the next refresh is then a clean one.
+  bool displayMotionFrame(const uint8_t* frame);
+  void endMotion();
+
   // Runtime geometry passthrough
   uint16_t getDisplayWidth() const;
   uint16_t getDisplayHeight() const;
@@ -148,6 +155,7 @@ class HalDisplay {
   SemaphoreHandle_t beginDone = nullptr;
 #endif
   EInkDisplay einkDisplay;
+  bool motionActive = false;
 };
 
 extern HalDisplay display;

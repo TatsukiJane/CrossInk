@@ -17,6 +17,7 @@ class ImageZoomActivity final : public Activity {
       : Activity("ImageZoom", renderer, mappedInput), image(image) {}
 
   void onEnter() override;
+  void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
   bool isReaderActivity() const override { return true; }
@@ -43,7 +44,7 @@ class ImageZoomActivity final : public Activity {
   int pannedToX = 0;
   int pannedToY = 0;
 
-  // Written by the main loop; a drag draws fast black-and-white frames.
+  // Written by the main loop; a drag draws fast black-and-white frames, pale ones where the panel has motion frames.
   std::atomic<bool> dragging{false};
   // Written by the render task; the main loop then closes the viewer.
   std::atomic<bool> failed{false};
@@ -63,5 +64,7 @@ class ImageZoomActivity final : public Activity {
   // of dithering every pixel: up to 108 KB. Empty at full-screen size and after a failed allocation.
   HeapByteBuffer panelImage;
   ImageZoomGeometry::Size panelImageSize;
+  // Motion frames are on the panel: the next ordinary refresh must follow HalDisplay::endMotion().
+  bool inMotion = false;
 };
 #endif
