@@ -3,6 +3,8 @@
 ### Added
 
 - On touch devices, tap an EPUB image to open it full screen. Further taps zoom to 2x and 4x, dragging moves the zoomed image, and another tap or Back returns to the page.
+- A new firmware now proves itself before it is kept. If it crashes or freezes before you have pressed or touched anything, the next start returns to the previous version.
+- Hold Power for 15 seconds to restart a frozen reader.
 
 ## [v2.0.0] - 2026-11-24
 

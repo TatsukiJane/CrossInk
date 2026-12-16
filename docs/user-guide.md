@@ -827,4 +827,8 @@ For network, upload, and settings problems, see [Troubleshooting](./troubleshoot
 
 **If the Home screen also fails**, the saved settings or cache may be damaged. Turn the device off, put the SD card in a computer, and delete the `.crosspoint` folder on the SD card. This resets settings, reading progress, bookmarks, and caches (see [Data and Cache](./data-cache.md)). To lose less, delete only `crossink-settings.json`, `settings.json`, `state.json`, or the `epub_*` folders inside `.crosspoint/`.
 
+**If the device is frozen:** Hold **Power** for 15 seconds. The reader restarts and saves a crash report.
+
+**If a new firmware does not start:** Press **Reset**. A new version is kept only after it has run for 20 seconds and you have pressed a button or touched the screen. Otherwise the next start returns to the previous version. If that does not happen on the first restart, restart once more.
+
 **If a firmware update went wrong:** Put a working `firmware.bin` on the root of the SD card, turn the device off, then hold **Power** and **Up** while turning it on (use **Down** instead of **Up** on X4 Pro and X4 Classic). CrossInk opens a screen where you pick the `.bin` file to install. You can also reflash over USB; see [Installation](./installation.md).
