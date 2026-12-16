@@ -24,6 +24,9 @@ struct RenderConfig {
   const uint8_t* sourceData = nullptr;  // borrowed only for this decode
   size_t sourceSize = 0;
   std::string cachePath;  // If non-empty, decoder will write pixel cache to this path
+  // If set, the decoder fills this maxWidth x maxHeight buffer with packed 2-bit pixels (PixelCache row layout)
+  // and leaves the framebuffer alone. Needs x = y = 0, useExactDimensions and no cachePath.
+  uint8_t* pixels = nullptr;
 };
 
 class ImageToFramebufferDecoder {

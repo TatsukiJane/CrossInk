@@ -7,6 +7,8 @@
 
 #include "Block.h"
 
+struct ImageDimensions;
+
 class ImageBlock final : public Block {
  public:
   ImageBlock(std::string imagePath, std::string sourcePath, int16_t width, int16_t height);
@@ -15,6 +17,12 @@ class ImageBlock final : public Block {
   const std::string& getImagePath() const { return imagePath; }
   int16_t getWidth() const { return width; }
   int16_t getHeight() const { return height; }
+
+  // Full-resolution access for the zoom viewer. Pixels are packed 2-bit rows of (width + 3) / 4 bytes.
+  bool getSourceDimensions(ImageDimensions& dimensions) const;
+  bool decodePixels(GfxRenderer& renderer, int targetWidth, int targetHeight, uint8_t* pixels) const;
+  static void drawPixels(GfxRenderer& renderer, const uint8_t* pixels, int pixelWidth, int pixelHeight, int x, int y,
+                         bool grayscale);
 
   void prepareCache(bool grayscale) const;
   bool hasValidCache(bool grayscale) const;
@@ -40,6 +48,8 @@ class ImageBlock final : public Block {
   static std::unique_ptr<ImageBlock> deserialize(FsFile& file);
 
  private:
+  bool ensureSourceFile() const;
+
   std::string imagePath;
   std::string sourcePath;
   int16_t width;

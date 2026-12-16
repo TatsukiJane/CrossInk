@@ -216,6 +216,7 @@ void mappedPngRow(void* user, int dstY, const uint8_t* levels, int width) {
   const int outY = ctx->config->y + dstY;
   DirectPixelWriter pw;
   pw.init(*ctx->renderer, ctx->config->useGrayscale, ctx->config->finalMonochrome);
+  if (ctx->config->pixels) pw.discard();
   pw.beginRow(outY);
   DirectCacheWriter cw;
   if (ctx->caching) {
@@ -288,6 +289,7 @@ int pngDrawCallback(PNGDRAW* pDraw) {
   // Pre-compute orientation and render-mode state once per callback.
   DirectPixelWriter pw;
   pw.init(*ctx->renderer, ctx->config->useGrayscale, ctx->config->finalMonochrome);
+  if (ctx->config->pixels) pw.discard();
 
   for (int dstY = firstDstY; dstY < endDstY; dstY++) {
     ctx->lastDstY = dstY;
@@ -385,8 +387,8 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
   PngContext ctx;
   ctx.renderer = &renderer;
   ctx.config = &config;
-  ctx.screenWidth = renderer.getScreenWidth();
-  ctx.screenHeight = renderer.getScreenHeight();
+  ctx.screenWidth = config.pixels ? config.maxWidth : renderer.getScreenWidth();
+  ctx.screenHeight = config.pixels ? config.maxHeight : renderer.getScreenHeight();
 
   int rc = config.sourceData ? png->openRAM(const_cast<uint8_t*>(config.sourceData),
                                             static_cast<int>(config.sourceSize), pngDrawCallback)
@@ -482,8 +484,10 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
   // unlike the old full-image buffer it neither competes with the ~44KB decoder
   // nor forces larger images to skip caching - which previously meant a full
   // re-decode on every one of an image page's ~14 render passes.
-  ctx.caching = !config.cachePath.empty();
-  if (ctx.caching) {
+  ctx.caching = config.pixels || !config.cachePath.empty();
+  if (config.pixels) {
+    ctx.cache.beginExternal(config.pixels, ctx.dstWidth, ctx.dstHeight);
+  } else if (ctx.caching) {
     if (!ctx.cache.begin(config.cachePath, ctx.dstWidth, ctx.dstHeight, config.x, config.y, 1)) {
       LOG_ERR("PNG", "Failed to start cache stream, continuing without caching");
       ctx.caching = false;

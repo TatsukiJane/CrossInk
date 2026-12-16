@@ -104,6 +104,9 @@ struct DirectPixelWriter {
     }
   }
 
+  // Drop every write; used when a decoder only fills RenderConfig::pixels.
+  void discard() { clipRows = 0; }
+
   // Call once per row before the column loop.
   // Pre-computes the Y-dependent portion so writePixel() only needs the X part.
   inline void beginRow(int logicalY) {
