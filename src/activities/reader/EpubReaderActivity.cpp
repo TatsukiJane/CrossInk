@@ -58,6 +58,7 @@
 #include "EpubReaderUtils.h"
 #include "GlobalActions.h"
 #include "HyphenationPackStore.h"
+#include "ImageZoomActivity.h"
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
 #include "LookedUpWordsActivity.h"
@@ -151,6 +152,8 @@ constexpr uint32_t MIN_READING_PACE_SAMPLE_SECONDS = 2;
 constexpr uint16_t FOOTNOTE_PREVIEW_MAX_PAGES = 3;
 #if CROSSINK_APP_CAP_TOUCH
 constexpr int TOUCH_FOOTNOTE_TARGET_SIZE = 48;
+// Smaller images are ornaments and icons; a tap on them still turns the page.
+constexpr int MIN_ZOOMABLE_IMAGE_SIDE = 64;
 #endif
 constexpr uint8_t PUBLISHER_PAGE_NUMBER_LEFT_MARGIN_MIN = 15;
 constexpr int PUBLISHER_PAGE_NUMBER_X = 5;
@@ -3713,7 +3716,7 @@ void EpubReaderActivity::loop() {
   }
 
 #if CROSSINK_APP_CAP_TOUCH
-  if (!atEndOfBook && touch.tapped && handleTouchFootnoteLink(touch.x, touch.y)) {
+  if (!atEndOfBook && touch.tapped && (handleTouchFootnoteLink(touch.x, touch.y) || openImageAt(touch.x, touch.y))) {
     return;
   }
 #endif
@@ -7413,6 +7416,9 @@ void EpubReaderActivity::render(RenderLock&& lock) {
 
       LOG_ERR("ERS", "Failed to load page from SD after %d retries", pageLoadRetryCount);
       pageLoadRetryCount = 0;
+#if CROSSINK_APP_CAP_TOUCH
+      clearImageTapTargets();
+#endif
       renderer.clearScreen(ReaderUtils::readerBackgroundColor());
       openingFeedback.finish();
       renderer.drawCenteredText(UI_12_FONT_ID, ReaderUtils::messageCenterY(renderer), tr(STR_PAGE_LOAD_ERROR),
@@ -7440,6 +7446,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       currentPageFootnotes.clear();
 #if CROSSINK_APP_CAP_TOUCH
       currentPageFootnoteTouchTargets.fill({});
+      clearImageTapTargets();
 #endif
       renderer.clearScreen(ReaderUtils::readerBackgroundColor());
       openingFeedback.finish();
@@ -8013,6 +8020,7 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
 #endif
 #if CROSSINK_APP_CAP_TOUCH
   buildFootnoteTouchTargets(*page, fontId, orientedMarginTop, orientedMarginLeft);
+  buildImageTapTargets(*page, orientedMarginTop, orientedMarginLeft);
 #endif
 
   const bool pageHasImages = page->hasImages();
@@ -8420,6 +8428,54 @@ bool EpubReaderActivity::handleTouchFootnoteLink(const int touchX, const int tou
 
   if (bestIndex < 0) return false;
   navigateToHref(currentPageFootnotes[bestIndex].href, true, /*preferFootnotePreview=*/true);
+  return true;
+}
+
+void EpubReaderActivity::clearImageTapTargets() {
+  currentPageHasImageTargets = false;
+  currentPageImageTargets.clear();
+}
+
+void EpubReaderActivity::buildImageTapTargets(const Page& page, const int orientedMarginTop,
+                                              const int orientedMarginLeft) {
+  clearImageTapTargets();
+  for (const auto& element : page.elements) {
+    if (element->getTag() != TAG_PageImage) continue;
+    const auto& pageImage = static_cast<const PageImage&>(*element);
+    const auto& image = pageImage.getImageBlock();
+    if (pageImage.isInlineImage() || std::min(image.getWidth(), image.getHeight()) < MIN_ZOOMABLE_IMAGE_SIDE) {
+      continue;
+    }
+    currentPageImageTargets.push_back({orientedMarginLeft + pageImage.xPos, orientedMarginTop + pageImage.yPos, image});
+  }
+  currentPageHasImageTargets = !currentPageImageTargets.empty();
+}
+
+bool EpubReaderActivity::openImageAt(const int touchX, const int touchY) {
+  if (!currentPageHasImageTargets) return false;
+  // Wait out the page's grayscale pass, so an early tap opens the image instead of turning the page.
+  RenderLock lock(*this);
+  const auto target = std::find_if(currentPageImageTargets.begin(), currentPageImageTargets.end(),
+                                   [touchX, touchY](const ImageTapTarget& candidate) {
+                                     return touchX >= candidate.x &&
+                                            touchX < candidate.x + candidate.image.getWidth() &&
+                                            touchY >= candidate.y && touchY < candidate.y + candidate.image.getHeight();
+                                   });
+  if (target == currentPageImageTargets.end()) return false;
+
+  auto viewer = makeUniqueNoThrow<ImageZoomActivity>(renderer, mappedInput, target->image);
+  if (!viewer) {
+    LOG_ERR("ERS", "OOM: image viewer");
+    return false;
+  }
+  lock.unlock();
+  pauseReadingPaceTimer("image_zoom");
+  startActivityForResult(std::move(viewer), [this](const ActivityResult&) {
+    resumeReadingPaceTimer("image_zoom_return");
+    lastPageTurnTime = millis();
+    pagesUntilFullRefresh = 1;  // clear the viewer's ghosting
+    requestUpdate();
+  });
   return true;
 }
 #endif

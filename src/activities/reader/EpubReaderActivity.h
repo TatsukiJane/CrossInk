@@ -350,6 +350,14 @@ class EpubReaderActivity final : public Activity {
 #if CROSSINK_APP_CAP_TOUCH
   ReaderPinchGesture pinchFontGesture;
   FootnoteLinkTargets currentPageFootnoteTouchTargets{};
+  struct ImageTapTarget {
+    int x;
+    int y;
+    ImageBlock image;
+  };
+  // Guarded by RenderLock; the flag keeps taps on pages without images from waiting for it.
+  std::vector<ImageTapTarget> currentPageImageTargets;
+  std::atomic<bool> currentPageHasImageTargets{false};
 #endif
   using SavedPosition = EpubLinkReturnState::Position;
   static constexpr int MAX_FOOTNOTE_DEPTH = EpubLinkReturnState::MAX_DEPTH;
@@ -538,6 +546,9 @@ class EpubReaderActivity final : public Activity {
   void resetPinchFontGesture();
   void buildFootnoteTouchTargets(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft);
   bool handleTouchFootnoteLink(int touchX, int touchY);
+  void buildImageTapTargets(const Page& page, int orientedMarginTop, int orientedMarginLeft);
+  void clearImageTapTargets();
+  bool openImageAt(int touchX, int touchY);
 #endif
   void suppressPowerShortcutRelease();
   bool consumeLongPowerButtonRelease();

@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Added
+
+- On touch devices, tap an EPUB image to open it full screen. Further taps zoom to 2x and 4x, dragging moves the zoomed image, and another tap or Back returns to the page.
+
 ## [v2.0.0] - 2026-11-24
 
 ### Added

@@ -1,0 +1,153 @@
+#include "ImageZoomActivity.h"
+
+#if CROSSINK_APP_CAP_TOUCH
+#include <Epub/converters/ImageToFramebufferDecoder.h>
+#include <GfxRenderer.h>
+#include <I18n.h>
+#include <Logging.h>
+
+#include <cstdlib>
+#include <cstring>
+
+#include "CrossPointSettings.h"
+#include "MappedInputManager.h"
+#include "activities/util/ImageViewerGrayscale.h"
+#include "components/UITheme.h"
+
+void ImageZoomActivity::onEnter() {
+  Activity::onEnter();
+  requestUpdate();
+}
+
+bool ImageZoomActivity::blocksGlobalInput() const {
+  int x = 0;
+  int y = 0;
+  return level > 0 && (mappedInput.isScreenTouchHeld(x, y) || mappedInput.wasScreenTouchReleased());
+}
+
+void ImageZoomActivity::loop() {
+  if (failed) {
+    finish();
+    return;
+  }
+
+  // Only the main loop changes level, so reading it here needs no lock.
+  const bool zoomed = level > 0;
+  // At full-screen size a left-edge swipe is Back; in a zoomed image it is a pan.
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back) && !(zoomed && mappedInput.wasLeftEdgeGesture())) {
+    finish();
+    return;
+  }
+
+  int x = 0;
+  int y = 0;
+  if (!dragging && mappedInput.wasScreenTapped(x, y)) {
+    touching = false;
+    if (level == MAX_LEVEL) {
+      finish();
+      return;
+    }
+    {
+      RenderLock lock(*this);
+      tapX = x;
+      tapY = y;
+      ++level;
+    }
+    requestUpdate();
+    return;
+  }
+  if (!zoomed) return;
+
+  if (mappedInput.isScreenTouchHeld(x, y)) {
+    if (!touching) {
+      touching = true;
+      touchStartX = pannedToX = x;
+      touchStartY = pannedToY = y;
+    }
+    touchX = x;
+    touchY = y;
+    if (!dragging && std::abs(x - touchStartX) < DRAG_SLOP_PX && std::abs(y - touchStartY) < DRAG_SLOP_PX) return;
+    dragging = true;
+    // The panel is slower than the finger: skip positions until the previous frame is done.
+    RenderLock lock(*this, RenderLock::Mode::Try);
+    if (lock.ownsLock()) panTo(x, y);
+    return;
+  }
+
+  touching = false;
+  if (!dragging) return;
+  RenderLock lock(*this);
+  panTo(touchX, touchY);
+  dragging = false;
+  requestUpdate();  // replace the last black-and-white frame with grayscale
+}
+
+void ImageZoomActivity::panTo(const int x, const int y) {
+  const int newX = ImageZoomGeometry::clampOrigin(originX + x - pannedToX, size.width, renderer.getScreenWidth());
+  const int newY = ImageZoomGeometry::clampOrigin(originY + y - pannedToY, size.height, renderer.getScreenHeight());
+  pannedToX = x;
+  pannedToY = y;
+  if (newX == originX && newY == originY) return;
+  originX = newX;
+  originY = newY;
+  requestUpdate();
+}
+
+bool ImageZoomActivity::loadLevel() {
+  GUI.drawPopup(renderer, tr(STR_LOADING));
+
+  const int screenWidth = renderer.getScreenWidth();
+  const int screenHeight = renderer.getScreenHeight();
+  if (fitSize.width == 0) {
+    ImageDimensions source{};
+    if (!image.getSourceDimensions(source)) return false;
+    fitSize = ImageZoomGeometry::fit({source.width, source.height}, {screenWidth, screenHeight});
+    if (fitSize.width == 0) return false;
+  }
+
+  const ImageZoomGeometry::Size newSize{fitSize.width << level, fitSize.height << level};
+  const size_t bytes = static_cast<size_t>((newSize.width + 3) / 4) * newSize.height;
+  pixels.reset();
+  pixels = psramHeapAvailable() ? makePsramByteBufferNoThrow(bytes) : makeHeapByteBufferNoThrow(bytes);
+  if (!pixels) {
+    LOG_ERR("ZOOM", "OOM: %u bytes for %dx%d", static_cast<unsigned>(bytes), newSize.width, newSize.height);
+    return false;
+  }
+  memset(pixels.get(), 0xFF, bytes);
+  if (!image.decodePixels(renderer, newSize.width, newSize.height, pixels.get())) {
+    LOG_ERR("ZOOM", "Decode failed: %s at %dx%d", image.getImagePath().c_str(), newSize.width, newSize.height);
+    return false;
+  }
+
+  originX = ImageZoomGeometry::zoomOrigin(originX, size.width, newSize.width, screenWidth, tapX);
+  originY = ImageZoomGeometry::zoomOrigin(originY, size.height, newSize.height, screenHeight, tapY);
+  size = newSize;
+  loadedLevel = level;
+  return true;
+}
+
+void ImageZoomActivity::render(RenderLock&&) {
+  if (failed) return;
+  if (loadedLevel != level && !loadLevel()) {
+    failed = true;
+    return;
+  }
+
+  const auto drawFrame = [this](const bool grayscale, bool) {
+    ImageBlock::drawPixels(renderer, pixels.get(), size.width, size.height, originX, originY, grayscale);
+    if (renderer.getRenderMode() == GfxRenderer::BW) {
+      renderer.preserveImagePolarity(originX, originY, size.width, size.height);
+    }
+    return true;
+  };
+  if (SETTINGS.imageGrayscale && !dragging) {
+    renderImageViewerGrayscale(renderer, drawFrame);
+    return;
+  }
+  renderer.setRenderMode(GfxRenderer::BW);
+  renderer.clearScreen();
+  drawFrame(false, true);
+  renderer.cleanupGrayscaleWithFrameBuffer();
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+#endif

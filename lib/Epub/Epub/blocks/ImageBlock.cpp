@@ -270,14 +270,15 @@ RetainedPxcEntry* prepareRetainedPxcEntry(const size_t pixelBytes) {
 }
 
 bool renderCachedPixels(GfxRenderer& renderer, const uint8_t* pixels, const uint16_t cachedWidth,
-                        const uint16_t cachedHeight, const int x, const int y, const bool imageGrayscale) {
+                        const uint16_t cachedHeight, const int x, const int y, const bool imageGrayscale,
+                        const bool finalMonochrome) {
   if (!pixels) return false;
   const auto clip = cachedImageClip(renderer, x, y, cachedWidth, cachedHeight);
   if (clip.empty()) return true;
 
   const int bytesPerRow = (cachedWidth + 3) / 4;
   DirectPixelWriter pw;
-  pw.init(renderer, imageGrayscale, !imageGrayscale);
+  pw.init(renderer, imageGrayscale, finalMonochrome);
   for (int row = clip.y0; row < clip.y1; ++row) {
     const uint8_t* rowBuffer = pixels + static_cast<size_t>(row) * bytesPerRow;
     pw.beginRow(y + row);
@@ -296,8 +297,8 @@ bool renderFromCache(GfxRenderer& renderer, const std::string& cachePath, int x,
   // path, so repeated grayscale strips can avoid storage I/O entirely.
   if (auto* retained = findRetainedPxcEntry(cachePath, expectedWidth, expectedHeight)) {
     touchRetainedPxcEntry(*retained);
-    return renderCachedPixels(renderer, retained->pixels.get(), retained->width, retained->height, x, y,
-                              imageGrayscale);
+    return renderCachedPixels(renderer, retained->pixels.get(), retained->width, retained->height, x, y, imageGrayscale,
+                              !imageGrayscale);
   }
 
   FsFile cacheFile;
@@ -336,7 +337,8 @@ bool renderFromCache(GfxRenderer& renderer, const std::string& cachePath, int x,
       LOG_INF("EPS", "Retained PXC in PSRAM: bytes=%u total=%u entries=2 dimensions=%ux%u",
               static_cast<unsigned>(pixelBytes), static_cast<unsigned>(retainedPxcCapacity), cachedWidth, cachedHeight);
       MemoryBudget::logEpubHeapPools("pxc retained");
-      return renderCachedPixels(renderer, retained->pixels.get(), cachedWidth, cachedHeight, x, y, imageGrayscale);
+      return renderCachedPixels(renderer, retained->pixels.get(), cachedWidth, cachedHeight, x, y, imageGrayscale,
+                                !imageGrayscale);
     }
     // A short read must never leave an entry that could be mistaken for a
     // complete cache payload. Keep its allocation for a later retry.
@@ -418,6 +420,38 @@ bool renderFromCache(GfxRenderer& renderer, const std::string& cachePath, int x,
 }
 
 }  // namespace
+
+bool ImageBlock::ensureSourceFile() const {
+  if (Storage.exists(imagePath.c_str())) return true;
+  if (!sourcePath.empty() && extractFn && extractFn(extractContext, sourcePath.c_str(), imagePath.c_str())) return true;
+  LOG_ERR("IMG", "Image source unavailable: %s", sourcePath.c_str());
+  return false;
+}
+
+bool ImageBlock::getSourceDimensions(ImageDimensions& dimensions) const {
+  if (!ensureSourceFile()) return false;
+  const auto* decoder = ImageDecoderFactory::getDecoder(imagePath);
+  return decoder && decoder->getDimensions(imagePath, dimensions);
+}
+
+bool ImageBlock::decodePixels(GfxRenderer& renderer, const int targetWidth, const int targetHeight,
+                              uint8_t* pixels) const {
+  if (!ensureSourceFile()) return false;
+  auto* decoder = ImageDecoderFactory::getDecoder(imagePath);
+  if (!decoder) return false;
+  RenderConfig config{};
+  config.maxWidth = targetWidth;
+  config.maxHeight = targetHeight;
+  config.useExactDimensions = true;
+  config.pixels = pixels;
+  return decoder->decodeToFramebuffer(imagePath, renderer, config);
+}
+
+void ImageBlock::drawPixels(GfxRenderer& renderer, const uint8_t* pixels, const int pixelWidth, const int pixelHeight,
+                            const int x, const int y, const bool grayscale) {
+  // Four-level pixels: without grayscale the writer dithers them to black and white.
+  renderCachedPixels(renderer, pixels, pixelWidth, pixelHeight, x, y, grayscale, /*finalMonochrome=*/false);
+}
 
 bool ImageBlock::hasValidCache(const bool grayscale) const {
   const auto cachePath = getCachePath(imagePath, grayscale);
