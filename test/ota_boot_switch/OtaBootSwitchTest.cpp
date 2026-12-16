@@ -167,6 +167,23 @@ TEST_F(OtaBootSwitch, PartialWriteFailurePreservesActiveSlot) {
   EXPECT_EQ(writes, std::vector<size_t>{sector});
   EXPECT_TRUE(std::equal(flash.begin(), flash.begin() + sector, before.begin()));
 }
+TEST_F(OtaBootSwitch, ReadsTheEntryTheBootloaderUses) {
+  ota_boot::SelectEntry entry{};
+  EXPECT_FALSE(ota_boot::readActiveEntry(entry));
+  seedSlot(0, 7);
+  seedSlot(1, 8, ota_boot::kOtaImgPendingVerify);
+  ASSERT_TRUE(ota_boot::readActiveEntry(entry));
+  EXPECT_EQ(entry.ota_seq, 8U);
+  EXPECT_EQ(entry.ota_state, ota_boot::kOtaImgPendingVerify);
+  EXPECT_TRUE(ota_boot::selects(entry, &destination1));
+  EXPECT_FALSE(ota_boot::selects(entry, &destination0));
+  seedSlot(1, 8, ota_boot::kOtaImgAborted);
+  ASSERT_TRUE(ota_boot::readActiveEntry(entry));
+  EXPECT_EQ(entry.ota_seq, 7U);
+  EXPECT_FALSE(ota_boot::selects(entry, nullptr));
+  expectNoMutation();
+}
+
 }  // namespace
 
 const esp_partition_t* esp_partition_find_first(uint8_t type, uint8_t subtype, const char* label) {

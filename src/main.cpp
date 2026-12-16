@@ -93,6 +93,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #endif
 
 #include "AppVersion.h"
+#include "BootGuard.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "DeviceCapabilities.h"
@@ -448,6 +449,7 @@ static bool restartWithSilentToken(const uint32_t target, const uint32_t payload
   SimulatorLifecycle::setSilentRebootToken(silentRebootMagic, silentRebootTarget, silentRebootPayload);
 #endif
   if (restoreUsbSerial) handoffUsbOtgToSerialJtag();
+  boot_guard::confirmBeforeRestart();
   ESP.restart();
   return true;
 }
@@ -1234,6 +1236,7 @@ static bool holdSleepWhileUsbPowered(bool monochrome = false) {
 #endif
 
 void enterDeepSleep(bool fromTimeout) {
+  boot_guard::confirmBeforeRestart();
 #ifndef SIMULATOR
   gpio.stopButtonCapture();
 #endif
@@ -1329,6 +1332,7 @@ void enterDeepSleep(bool fromTimeout) {
     return;
   }
 #endif
+  boot_guard::stopFrozenLoopCheck();
   powerManager.startDeepSleep(gpio);
 }
 
@@ -1384,6 +1388,7 @@ void setup() {
   SimulatorLifecycle::restoreSilentRebootToken(silentRebootMagic, silentRebootTarget, silentRebootPayload);
 #endif
   BoardConfig::holdPowerRails();
+  boot_guard::begin();
 
   const esp_reset_reason_t rawResetReason = esp_reset_reason();
   if (rawResetReason != ESP_RST_DEEPSLEEP &&
@@ -1957,6 +1962,7 @@ static void idleDisplayWhileAwake() {
 }
 
 void loop() {
+  boot_guard::loopTick();
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
   static unsigned long lastMemPrint = 0;
@@ -2058,6 +2064,7 @@ void loop() {
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
   if (userInputReceived) {
+    boot_guard::noteUserInput();
     activityManager.notifyUserInput();
   }
 

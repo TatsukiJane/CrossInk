@@ -1,3 +1,10 @@
+## [Unreleased]
+
+### Added
+
+- A new firmware now proves itself before it is kept. If it crashes or freezes before you have pressed or touched anything, the next start returns to the previous version.
+- Hold Power for 15 seconds to restart a frozen reader.
+
 ## [v2.0.0] - 2026-11-24
 
 ### Added
