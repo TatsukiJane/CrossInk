@@ -644,10 +644,10 @@ are configured independently and both default to **Tap & Swipe**:
 | **Inverted Tap** | Enabled, with reversed tap zones | Disabled |
 | **Disabled**     | Disabled                         | Disabled |
 
-Tap an image in an EPUB to open it full screen. Each further tap zooms in around
-your finger, first to 2x and then to 4x; drag to move around the zoomed image.
-Tap once more, or press **Back** or the Home key, to return to the page. Swipes
-and buttons still turn pages that are filled by an image.
+Tap an image in an EPUB to open it full screen. Tap again to zoom in 1.5x around
+your finger; drag to move around the zoomed image. Tap once more, or press
+**Back** or the Home key, to return to the page. Swipes and buttons still turn
+pages that are filled by an image.
 
 Swipe left for the next page when **Next Page** allows swipes, or swipe right
 for the previous page when **Previous Page** allows swipes. In right-to-left

@@ -105,7 +105,7 @@ bool ImageZoomActivity::loadLevel() {
     if (fitSize.width == 0) return false;
   }
 
-  const ImageZoomGeometry::Size newSize{fitSize.width << level, fitSize.height << level};
+  const ImageZoomGeometry::Size newSize = level == 0 ? fitSize : ImageZoomGeometry::zoomed(fitSize);
   const size_t bytes = static_cast<size_t>((newSize.width + 3) / 4) * newSize.height;
   pixels.reset();
   pixels = psramHeapAvailable() ? makePsramByteBufferNoThrow(bytes) : makeHeapByteBufferNoThrow(bytes);
@@ -123,6 +123,35 @@ bool ImageZoomActivity::loadLevel() {
   originY = ImageZoomGeometry::zoomOrigin(originY, size.height, newSize.height, screenHeight, tapY);
   size = newSize;
   loadedLevel = level;
+  panelImage.reset();
+  if (level > 0 && !buildPanelImage()) LOG_ERR("ZOOM", "No drag image; drawing every frame instead");
+  return true;
+}
+
+bool ImageZoomActivity::buildPanelImage() {
+  const ImageZoomGeometry::Size panel{renderer.getDisplayWidth(), renderer.getDisplayHeight()};
+  const int rotation = renderer.getOrientation();
+  panelImageSize = ImageZoomGeometry::panelPlacement(rotation, size, 0, 0, panel).size;
+  const int stride = (panelImageSize.width + 7) / 8;
+  const size_t bytes = static_cast<size_t>(stride) * panelImageSize.height;
+  panelImage = psramHeapAvailable() ? makePsramByteBufferNoThrow(bytes) : makeHeapByteBufferNoThrow(bytes);
+  if (!panelImage) return false;
+
+  // Draw the image one screen at a time with the ordinary dithered path and keep each screen. Steps of whole dither
+  // patterns (16 px) keep the pattern continuous across the seams.
+  const int stepX = renderer.getScreenWidth() & ~15;
+  const int stepY = renderer.getScreenHeight() & ~15;
+  renderer.setRenderMode(GfxRenderer::BW);
+  for (int top = 0; top < size.height; top += stepY) {
+    for (int left = 0; left < size.width; left += stepX) {
+      renderer.clearScreen();
+      ImageBlock::drawPixels(renderer, pixels.get(), size.width, size.height, -left, -top, false);
+      renderer.preserveImagePolarity(-left, -top, size.width, size.height);
+      const auto at = ImageZoomGeometry::panelPlacement(rotation, size, -left, -top, panel);
+      ImageZoomGeometry::blitBits(panelImage.get(), stride, panelImageSize, renderer.getFrameBuffer(),
+                                  renderer.getDisplayWidthBytes(), panel, -at.x, -at.y);
+    }
+  }
   return true;
 }
 
@@ -146,8 +175,16 @@ void ImageZoomActivity::render(RenderLock&&) {
   }
   renderer.setRenderMode(GfxRenderer::BW);
   renderer.clearScreen();
-  drawFrame(false, true);
-  renderer.cleanupGrayscaleWithFrameBuffer();
+  if (dragging && panelImage) {
+    const ImageZoomGeometry::Size panel{renderer.getDisplayWidth(), renderer.getDisplayHeight()};
+    const auto at = ImageZoomGeometry::panelPlacement(renderer.getOrientation(), size, originX, originY, panel);
+    ImageZoomGeometry::blitBits(renderer.getFrameBuffer(), renderer.getDisplayWidthBytes(), panel, panelImage.get(),
+                                (panelImageSize.width + 7) / 8, panelImageSize, at.x, at.y);
+  } else {
+    drawFrame(false, true);
+  }
+  // The frame before a drag left panel memory matching the screen, so drag frames skip the resync.
+  if (!dragging) renderer.cleanupGrayscaleWithFrameBuffer();
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 #endif
