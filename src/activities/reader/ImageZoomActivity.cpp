@@ -95,7 +95,7 @@ void ImageZoomActivity::loop() {
     dragging = true;
     // The panel is slower than the finger: skip positions until the previous frame is done.
     RenderLock lock(*this, RenderLock::Mode::Try);
-    if (lock.ownsLock()) panTo(x, y);
+    if (lock.ownsLock() && !panTo(x, y) && settle.exchange(false)) requestUpdate();
     return;
   }
 
@@ -107,15 +107,16 @@ void ImageZoomActivity::loop() {
   requestUpdate();  // replace the last black-and-white frame with grayscale
 }
 
-void ImageZoomActivity::panTo(const int x, const int y) {
+bool ImageZoomActivity::panTo(const int x, const int y) {
   const int newX = ImageZoomGeometry::clampOrigin(originX + x - pannedToX, size.width, renderer.getScreenWidth());
   const int newY = ImageZoomGeometry::clampOrigin(originY + y - pannedToY, size.height, renderer.getScreenHeight());
   pannedToX = x;
   pannedToY = y;
-  if (newX == originX && newY == originY) return;
+  if (newX == originX && newY == originY) return false;
   originX = newX;
   originY = newY;
   requestUpdate();
+  return true;
 }
 
 void ImageZoomActivity::pinchTo(const int x1, const int y1, const int x2, const int y2) {
@@ -153,11 +154,24 @@ void ImageZoomActivity::pinchTo(const int x1, const int y1, const int x2, const 
                                                   newSize.width, centerX, renderer.getScreenWidth());
   const int newY = ImageZoomGeometry::pinchOrigin(pinchStart.originY, startSize.height, pinchStart.centerY,
                                                   newSize.height, centerY, renderer.getScreenHeight());
-  if (percent == previewPercent && newX == previewX && newY == previewY) return;
+  if (percent == previewPercent && newX == previewX && newY == previewY) {
+    if (settle.exchange(false)) requestUpdate();
+    return;
+  }
   previewPercent = percent;
   previewX = newX;
   previewY = newY;
   requestUpdate();
+}
+
+// Records where this frame draws the image and tells whether that is far from the frame before.
+bool ImageZoomActivity::movedFar(const int x, const int y, const int percent) {
+  const bool far = std::abs(x - shownX) >= QUICK_PAN_PX || std::abs(y - shownY) >= QUICK_PAN_PX ||
+                   std::abs(percent - shownPercent) >= QUICK_ZOOM_PERCENT;
+  shownX = x;
+  shownY = y;
+  shownPercent = percent;
+  return far;
 }
 
 void ImageZoomActivity::endPinch() {
@@ -278,14 +292,17 @@ void ImageZoomActivity::render(RenderLock&&) {
         renderer.getOrientation(), ImageZoomGeometry::scaled(fitSize, previewPercent), previewX, previewY, panel);
     ImageZoomGeometry::scaleBits(renderer.getFrameBuffer(), renderer.getDisplayWidthBytes(), panel, panelImage.get(),
                                  (panelImageSize.width + 7) / 8, panelImageSize, at);
-    if (display.displayMotionFrame(renderer.getFrameBuffer())) {
+    const bool quick = movedFar(previewX, previewY, previewPercent);
+    if (display.displayMotionFrame(renderer.getFrameBuffer(), quick)) {
       inMotion = true;
+      settle = quick;
       return;
     }
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     return;
   }
 
+  if (!drag) movedFar(originX, originY, loadedPercent);
   const auto drawFrame = [this](const bool grayscale, bool) {
     ImageBlock::drawPixels(renderer, pixels.get(), size.width, size.height, originX, originY, grayscale);
     if (renderer.getRenderMode() == GfxRenderer::BW) {
@@ -303,8 +320,10 @@ void ImageZoomActivity::render(RenderLock&&) {
     const auto at = ImageZoomGeometry::panelPlacement(renderer.getOrientation(), size, originX, originY, panel);
     ImageZoomGeometry::blitBits(renderer.getFrameBuffer(), renderer.getDisplayWidthBytes(), panel, panelImage.get(),
                                 (panelImageSize.width + 7) / 8, panelImageSize, at.x, at.y);
-    if (display.displayMotionFrame(renderer.getFrameBuffer())) {
+    const bool quick = movedFar(originX, originY, loadedPercent);
+    if (display.displayMotionFrame(renderer.getFrameBuffer(), quick)) {
       inMotion = true;
+      settle = quick;
       return;
     }
   } else {

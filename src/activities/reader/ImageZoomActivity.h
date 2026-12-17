@@ -25,6 +25,8 @@ class ImageZoomActivity final : public Activity {
   // A pan or a pinch can look like the gestures reserved for the frontlight and Home. Block those only while a
   // finger is down: the Home key is not delivered at all to an activity that blocks global input.
   bool blocksGlobalInput() const override;
+  // Each frame starts from the finger position the main loop last saw, so poll faster while the image follows one.
+  uint8_t inputPollDelayMs() const override { return dragging || pinching ? 2 : 10; }
 
  private:
   // Zoom is in percent of the full-screen size.
@@ -33,14 +35,19 @@ class ImageZoomActivity final : public Activity {
   // A pinch that ends this close to the decoded size is a pan: not worth decoding the image again.
   static constexpr int MIN_ZOOM_CHANGE_PERCENT = 5;
   static constexpr int DRAG_SLOP_PX = 28;
+  // A frame that moved or grew at least this much since the last one uses the quick motion frame: detail is not
+  // visible at that speed. Five percent of a full-screen image is 24 pixels at its edge.
+  static constexpr int QUICK_PAN_PX = 24;
+  static constexpr int QUICK_ZOOM_PERCENT = 5;
   // One finger may lift before the other, and the touch controller may lose one for a moment.
   static constexpr unsigned long PINCH_END_MS = 150;
 
   bool loadZoom();
   bool buildPanelImage();
-  void panTo(int x, int y);
+  bool panTo(int x, int y);
   void pinchTo(int x1, int y1, int x2, int y2);
   void endPinch();
+  bool movedFar(int x, int y, int percent);
 
   ImageBlock image;
 
@@ -67,6 +74,9 @@ class ImageZoomActivity final : public Activity {
   std::atomic<bool> dragging{false};
   // Written by the main loop; two fingers are resizing the image and the screen shows a stretched preview.
   std::atomic<bool> pinching{false};
+  // Written by the render task after a quick motion frame; the main loop then asks for one full-strength frame when
+  // the fingers rest, so a held image is not left pale.
+  std::atomic<bool> settle{false};
   // Written by the render task; the main loop then closes the viewer.
   std::atomic<bool> failed{false};
 
@@ -96,5 +106,9 @@ class ImageZoomActivity final : public Activity {
   ImageZoomGeometry::Size panelImageSize;
   // Motion frames are on the panel: the next ordinary refresh must follow HalDisplay::endMotion().
   bool inMotion = false;
+  // Render task only: where the last frame drew the image and at what zoom. See movedFar().
+  int shownX = 0;
+  int shownY = 0;
+  int shownPercent = 0;
 };
 #endif
