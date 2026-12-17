@@ -135,9 +135,9 @@ TEST(ImageZoomGeometry, BlitCopiesAnyBitOffsetAndClips) {
 
 TEST(ImageZoomGeometry, ScaleDrawsNearestSourcePixelsAndClips) {
   // A 37x29 source of pseudo-random bits.
-  const Size source{37, 29};
-  const int sourceStride = (source.width + 7) / 8;
-  uint8_t sourceBits[sourceStride * 29];
+  constexpr Size source{37, 29};
+  constexpr int sourceStride = (source.width + 7) / 8;
+  uint8_t sourceBits[sourceStride * source.height];
   unsigned seed = 12345;
   for (auto& byte : sourceBits) {
     seed = seed * 1103515245u + 12345u;
@@ -147,13 +147,13 @@ TEST(ImageZoomGeometry, ScaleDrawsNearestSourcePixelsAndClips) {
     return (sourceBits[y * sourceStride + x / 8] >> (7 - x % 8)) & 1;
   };
 
-  const Size target{50, 40};
-  const int targetStride = (target.width + 7) / 8;
+  constexpr Size target{50, 40};
+  constexpr int targetStride = (target.width + 7) / 8;
   // Smaller, equal and larger than the source, inside the target and across each edge.
   const Placement cases[] = {{3, 4, {20, 13}}, {0, 0, {37, 29}},  {-30, -25, {111, 87}}, {40, 30, {30, 30}},
                              {-5, 10, {9, 3}}, {60, 0, {10, 10}}, {5, 5, {0, 10}}};
   for (const Placement& at : cases) {
-    uint8_t drawn[targetStride * 40];
+    uint8_t drawn[targetStride * target.height];
     memset(drawn, 0xA5, sizeof(drawn));
     scaleBits(drawn, targetStride, target, sourceBits, sourceStride, source, at);
     for (int y = 0; y < target.height; ++y) {
