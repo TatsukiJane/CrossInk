@@ -19,7 +19,9 @@ CrossInk: прошивка для e-ink читалок (C++, PlatformIO, ESP32).
 - `mine`: рабочая сборка для своей читалки = `main` автора + все свои ветки. PR из неё не делаем.
 - `feat/*`, `fix/*`: одна функция = одна ветка от свежего `origin/main`. После проверки `git merge --no-ff` в `mine`.
 - `main`: зеркало автора, в неё не коммитим. Обновиться: `git fetch origin`, затем на `mine` — `git merge origin/main`.
-- PR направляем в `development` автора: `main` у него только для релизов.
+- Автор PR не принимает (README, «Notice on Contributions»): предложения пишем в Discussions > Ideas со ссылкой
+  на ветку в форке. Крупные функции он просит слать в CrossPoint (`crosspoint-reader/crosspoint-reader`).
+- Автор работает в `development` и `release/*`, `main` у него только для релизов.
 - Пушим только после проверки на устройстве.
 
 ## Отличия `mine` от автора
