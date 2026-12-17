@@ -7,6 +7,7 @@
 #include <I18n.h>
 #include <Logging.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -30,7 +31,10 @@ void ImageZoomActivity::onExit() {
 bool ImageZoomActivity::blocksGlobalInput() const {
   int x = 0;
   int y = 0;
-  return level > 0 && (mappedInput.isScreenTouchHeld(x, y) || mappedInput.wasScreenTouchReleased());
+  int x2 = 0;
+  int y2 = 0;
+  if (pinching || mappedInput.getTwoFingerTouch(x, y, x2, y2)) return true;
+  return zoomPercent > 100 && (mappedInput.isScreenTouchHeld(x, y) || mappedInput.wasScreenTouchReleased());
 }
 
 void ImageZoomActivity::loop() {
@@ -39,8 +43,8 @@ void ImageZoomActivity::loop() {
     return;
   }
 
-  // Only the main loop changes level, so reading it here needs no lock.
-  const bool zoomed = level > 0;
+  // The main loop reads the zoom without the lock: see zoomPercent.
+  const bool zoomed = zoomPercent > 100;
   // At full-screen size a left-edge swipe is Back; in a zoomed image it is a pan.
   if (mappedInput.wasReleased(MappedInputManager::Button::Back) && !(zoomed && mappedInput.wasLeftEdgeGesture())) {
     finish();
@@ -49,9 +53,21 @@ void ImageZoomActivity::loop() {
 
   int x = 0;
   int y = 0;
+  int x2 = 0;
+  int y2 = 0;
+  if (mappedInput.getTwoFingerTouch(x, y, x2, y2)) {
+    pinchTo(x, y, x2, y2);
+    return;
+  }
+  if (pinching) {
+    pinchTracking = false;
+    if (mappedInput.wasScreenTouchReleased() || millis() - pinchSeenMs >= PINCH_END_MS) endPinch();
+    return;
+  }
+
   if (!dragging && mappedInput.wasScreenTapped(x, y)) {
     touching = false;
-    if (level == MAX_LEVEL) {
+    if (zoomed) {
       finish();
       return;
     }
@@ -59,7 +75,8 @@ void ImageZoomActivity::loop() {
       RenderLock lock(*this);
       tapX = x;
       tapY = y;
-      ++level;
+      originChosen = false;
+      zoomPercent = TAP_ZOOM_PERCENT;
     }
     requestUpdate();
     return;
@@ -101,8 +118,69 @@ void ImageZoomActivity::panTo(const int x, const int y) {
   requestUpdate();
 }
 
-bool ImageZoomActivity::loadLevel() {
-  GUI.drawPopup(renderer, tr(STR_LOADING));
+void ImageZoomActivity::pinchTo(const int x1, const int y1, const int x2, const int y2) {
+  pinchSeenMs = millis();
+  // The contact belongs to the viewer from here on: it must not end as a tap, a drag or a global two-finger gesture.
+  if (!pinching) mappedInput.suppressCurrentTouchContact();
+
+  // The panel is slower than the fingers: skip positions until the previous frame is done.
+  RenderLock lock(*this, RenderLock::Mode::Try);
+  if (!lock.ownsLock() || loadedPercent == 0) return;
+
+  const int centerX = (x1 + x2) / 2;
+  const int centerY = (y1 + y2) / 2;
+  const int distance = static_cast<int>(std::hypot(x2 - x1, y2 - y1));
+  if (!pinchTracking) {
+    if (!pinching) {
+      previewPercent = loadedPercent;
+      previewX = originX;
+      previewY = originY;
+      touching = false;
+      dragging = false;
+      pinching = true;
+    }
+    // Also after a finger was lost for a moment: carry on from the size on screen.
+    pinchTracking = true;
+    pinchStart = {distance, previewPercent, centerX, centerY, previewX, previewY};
+    return;
+  }
+
+  const int percent =
+      ImageZoomGeometry::pinchPercent(pinchStart.percent, pinchStart.distance, distance, MAX_ZOOM_PERCENT);
+  const ImageZoomGeometry::Size startSize = ImageZoomGeometry::scaled(fitSize, pinchStart.percent);
+  const ImageZoomGeometry::Size newSize = ImageZoomGeometry::scaled(fitSize, percent);
+  const int newX = ImageZoomGeometry::pinchOrigin(pinchStart.originX, startSize.width, pinchStart.centerX,
+                                                  newSize.width, centerX, renderer.getScreenWidth());
+  const int newY = ImageZoomGeometry::pinchOrigin(pinchStart.originY, startSize.height, pinchStart.centerY,
+                                                  newSize.height, centerY, renderer.getScreenHeight());
+  if (percent == previewPercent && newX == previewX && newY == previewY) return;
+  previewPercent = percent;
+  previewX = newX;
+  previewY = newY;
+  requestUpdate();
+}
+
+void ImageZoomActivity::endPinch() {
+  RenderLock lock(*this);
+  pinching = false;
+  pinchTracking = false;
+  // Just above full screen is full screen: the next tap must zoom in, not close the viewer.
+  const int percent = previewPercent < 100 + MIN_ZOOM_CHANGE_PERCENT ? 100 : previewPercent;
+  if (std::abs(percent - loadedPercent) >= MIN_ZOOM_CHANGE_PERCENT) {
+    zoomPercent = percent;
+    originChosen = true;
+    originX = previewX;
+    originY = previewY;
+  } else {
+    originX = ImageZoomGeometry::clampOrigin(previewX, size.width, renderer.getScreenWidth());
+    originY = ImageZoomGeometry::clampOrigin(previewY, size.height, renderer.getScreenHeight());
+  }
+  requestUpdate();  // replace the preview with the image at its new size
+}
+
+bool ImageZoomActivity::loadZoom() {
+  // After a pinch the preview is on screen and stays there while the image is decoded.
+  if (!originChosen) GUI.drawPopup(renderer, tr(STR_LOADING));
 
   const int screenWidth = renderer.getScreenWidth();
   const int screenHeight = renderer.getScreenHeight();
@@ -113,10 +191,16 @@ bool ImageZoomActivity::loadLevel() {
     if (fitSize.width == 0) return false;
   }
 
-  const ImageZoomGeometry::Size newSize = level == 0 ? fitSize : ImageZoomGeometry::zoomed(fitSize);
+  const ImageZoomGeometry::Size newSize = ImageZoomGeometry::scaled(fitSize, zoomPercent);
   const size_t bytes = static_cast<size_t>((newSize.width + 3) / 4) * newSize.height;
   pixels.reset();
   pixels = psramHeapAvailable() ? makePsramByteBufferNoThrow(bytes) : makeHeapByteBufferNoThrow(bytes);
+  if (!pixels && zoomPercent > TAP_ZOOM_PERCENT) {
+    // The old image is already freed, so step down to the zoom a tap gives instead of closing the viewer.
+    LOG_ERR("ZOOM", "OOM: %u bytes at %d%%; using %d%%", static_cast<unsigned>(bytes), zoomPercent, TAP_ZOOM_PERCENT);
+    zoomPercent = TAP_ZOOM_PERCENT;
+    return loadZoom();
+  }
   if (!pixels) {
     LOG_ERR("ZOOM", "OOM: %u bytes for %dx%d", static_cast<unsigned>(bytes), newSize.width, newSize.height);
     return false;
@@ -127,12 +211,18 @@ bool ImageZoomActivity::loadLevel() {
     return false;
   }
 
-  originX = ImageZoomGeometry::zoomOrigin(originX, size.width, newSize.width, screenWidth, tapX);
-  originY = ImageZoomGeometry::zoomOrigin(originY, size.height, newSize.height, screenHeight, tapY);
+  if (originChosen) {
+    originX = ImageZoomGeometry::clampOrigin(originX, newSize.width, screenWidth);
+    originY = ImageZoomGeometry::clampOrigin(originY, newSize.height, screenHeight);
+    originChosen = false;
+  } else {
+    originX = ImageZoomGeometry::zoomOrigin(originX, size.width, newSize.width, screenWidth, tapX);
+    originY = ImageZoomGeometry::zoomOrigin(originY, size.height, newSize.height, screenHeight, tapY);
+  }
   size = newSize;
-  loadedLevel = level;
+  loadedPercent = zoomPercent;
   panelImage.reset();
-  if (level > 0 && !buildPanelImage()) LOG_ERR("ZOOM", "No drag image; drawing every frame instead");
+  if (zoomPercent > 100 && !buildPanelImage()) LOG_ERR("ZOOM", "No drag image; drawing every frame instead");
   return true;
 }
 
@@ -165,16 +255,35 @@ bool ImageZoomActivity::buildPanelImage() {
 
 void ImageZoomActivity::render(RenderLock&&) {
   if (failed) return;
-  if (loadedLevel != level && !loadLevel()) {
+  // One reading for the whole frame: the main loop sets the flags without the lock.
+  const bool drag = dragging;
+  const bool pinch = pinching;
+  if (!drag && !pinch && inMotion) {
+    display.endMotion();
+    inMotion = false;
+  }
+  if (loadedPercent != zoomPercent && !loadZoom()) {
     failed = true;
     return;
   }
 
-  // One reading for the whole frame: the main loop sets the flag without the lock when a drag starts.
-  const bool drag = dragging;
-  if (!drag && inMotion) {
-    display.endMotion();
-    inMotion = false;
+  const ImageZoomGeometry::Size panel{renderer.getDisplayWidth(), renderer.getDisplayHeight()};
+  if (pinch) {
+    // Stretch the dithered copy to the size the fingers ask for. It is rough; the image is decoded at that size
+    // when the fingers lift. Without the copy there is no preview, and the pinch still applies.
+    if (!panelImage && !buildPanelImage()) return;
+    renderer.setRenderMode(GfxRenderer::BW);
+    renderer.clearScreen();
+    const auto at = ImageZoomGeometry::panelPlacement(
+        renderer.getOrientation(), ImageZoomGeometry::scaled(fitSize, previewPercent), previewX, previewY, panel);
+    ImageZoomGeometry::scaleBits(renderer.getFrameBuffer(), renderer.getDisplayWidthBytes(), panel, panelImage.get(),
+                                 (panelImageSize.width + 7) / 8, panelImageSize, at);
+    if (display.displayMotionFrame(renderer.getFrameBuffer())) {
+      inMotion = true;
+      return;
+    }
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    return;
   }
 
   const auto drawFrame = [this](const bool grayscale, bool) {
@@ -191,7 +300,6 @@ void ImageZoomActivity::render(RenderLock&&) {
   renderer.setRenderMode(GfxRenderer::BW);
   renderer.clearScreen();
   if (drag && panelImage) {
-    const ImageZoomGeometry::Size panel{renderer.getDisplayWidth(), renderer.getDisplayHeight()};
     const auto at = ImageZoomGeometry::panelPlacement(renderer.getOrientation(), size, originX, originY, panel);
     ImageZoomGeometry::blitBits(renderer.getFrameBuffer(), renderer.getDisplayWidthBytes(), panel, panelImage.get(),
                                 (panelImageSize.width + 7) / 8, panelImageSize, at.x, at.y);

@@ -2,7 +2,7 @@
 
 ### Added
 
-- On touch devices, tap an EPUB image to open it full screen. A second tap zooms in 1.5x, dragging moves the zoomed image, and another tap or Back returns to the page.
+- On touch devices, tap an EPUB image to open it full screen. A second tap zooms in 1.5x, dragging moves the zoomed image, and another tap or Back returns to the page. On screens that sense two fingers, spread or pinch them to zoom anywhere between full screen and 3x.
 - On the X4 Pro, a zoomed image follows the finger several times faster: it is drawn pale while it moves and returns to full quality when the finger lifts.
 
 ## [v2.0.0] - 2026-11-24

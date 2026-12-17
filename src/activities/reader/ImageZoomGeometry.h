@@ -36,8 +36,25 @@ constexpr int zoomOrigin(const int origin, const int oldSize, const int newSize,
   return clampOrigin(tap - static_cast<int>(static_cast<int64_t>(point) * newSize / oldSize), newSize, screen);
 }
 
-// The single zoom step: one and a half times the full-screen size.
-constexpr Size zoomed(const Size fitted) { return {fitted.width * 3 / 2, fitted.height * 3 / 2}; }
+// Size at a zoom given in percent of the full-screen size.
+constexpr Size scaled(const Size fitted, const int percent) {
+  return {std::max(1, fitted.width * percent / 100), std::max(1, fitted.height * percent / 100)};
+}
+
+// Zoom while two fingers move: the zoom at the start times the change in the distance between the fingers.
+constexpr int pinchPercent(const int startPercent, const int startDistance, const int distance, const int maxPercent) {
+  if (startDistance <= 0) return startPercent;
+  return std::clamp(static_cast<int>(static_cast<int64_t>(startPercent) * distance / startDistance), 100, maxPercent);
+}
+
+// Origin that keeps the image point found between the fingers at the start between them, as the image is resized
+// and the fingers move.
+constexpr int pinchOrigin(const int startOrigin, const int startSize, const int startCenter, const int size,
+                          const int center, const int screen) {
+  if (startSize <= 0) return clampOrigin(0, size, screen);
+  const int64_t point = static_cast<int64_t>(startCenter - startOrigin) * size / startSize;
+  return clampOrigin(center - static_cast<int>(point), size, screen);
+}
 
 struct Placement {
   int x = 0;
@@ -84,6 +101,42 @@ inline void blitBits(uint8_t* target, const int targetStride, const Size targetS
       uint8_t& out = to[bit >> 3];
       out = static_cast<uint8_t>((out & ~(mask << shift)) | (((window >> (16 - sourceSkip - count)) & mask) << shift));
       bit += count;
+    }
+  }
+}
+
+// Draws a 1-bit image stretched to `at.size` with its corner at (at.x, at.y), clipped to the target. It takes the
+// nearest source pixel: a rough preview while the size follows the fingers.
+inline void scaleBits(uint8_t* target, const int targetStride, const Size targetSize, const uint8_t* source,
+                      const int sourceStride, const Size sourceSize, const Placement at) {
+  if (at.size.width <= 0 || at.size.height <= 0 || sourceSize.width <= 0 || sourceSize.height <= 0) return;
+  const int left = std::max(at.x, 0);
+  const int right = std::min(at.x + at.size.width, targetSize.width);
+  const int bottom = std::min(at.y + at.size.height, targetSize.height);
+  // Target pixel i shows source pixel i * source width / target width. Per step that is a whole part plus a
+  // remainder that carries, so the row loop needs no division.
+  const int whole = sourceSize.width / at.size.width;
+  const int remainder = sourceSize.width % at.size.width;
+  const int64_t first = static_cast<int64_t>(left - at.x) * sourceSize.width;
+  for (int row = std::max(at.y, 0); row < bottom; ++row) {
+    const int64_t sourceRow = static_cast<int64_t>(row - at.y) * sourceSize.height / at.size.height;
+    const uint8_t* from = source + sourceRow * sourceStride;
+    uint8_t* to = target + static_cast<int64_t>(row) * targetStride;
+    int sourceBit = static_cast<int>(first / at.size.width);
+    int carry = static_cast<int>(first % at.size.width);
+    for (int bit = left; bit < right; ++bit) {
+      const uint8_t mask = static_cast<uint8_t>(0x80 >> (bit & 7));
+      if (from[sourceBit >> 3] & (0x80 >> (sourceBit & 7))) {
+        to[bit >> 3] |= mask;
+      } else {
+        to[bit >> 3] &= static_cast<uint8_t>(~mask);
+      }
+      sourceBit += whole;
+      carry += remainder;
+      if (carry >= at.size.width) {
+        carry -= at.size.width;
+        ++sourceBit;
+      }
     }
   }
 }

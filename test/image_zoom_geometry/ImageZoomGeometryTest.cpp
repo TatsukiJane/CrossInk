@@ -36,10 +36,30 @@ TEST(ImageZoomGeometry, ZoomKeepsTappedPointUnderFinger) {
   EXPECT_EQ(zoomOrigin(0, 0, 240, 800, 0), 280);
 }
 
-TEST(ImageZoomGeometry, ZoomIsOneAndAHalfTimesFullScreen) {
-  const Size size = zoomed({480, 321});
+TEST(ImageZoomGeometry, ScalesFullScreenSizeByPercent) {
+  const Size size = scaled({480, 321}, 150);
   EXPECT_EQ(size.width, 720);
   EXPECT_EQ(size.height, 481);
+  EXPECT_EQ(scaled({480, 321}, 100).height, 321);
+  EXPECT_EQ(scaled({3, 1}, 100).height, 1);
+}
+
+TEST(ImageZoomGeometry, PinchZoomFollowsFingerDistance) {
+  EXPECT_EQ(pinchPercent(100, 200, 300, 300), 150);
+  EXPECT_EQ(pinchPercent(150, 300, 200, 300), 100);
+  // Never below the full-screen size or above the limit, and a zero start distance changes nothing.
+  EXPECT_EQ(pinchPercent(150, 300, 100, 300), 100);
+  EXPECT_EQ(pinchPercent(200, 100, 400, 300), 300);
+  EXPECT_EQ(pinchPercent(170, 0, 400, 300), 170);
+}
+
+TEST(ImageZoomGeometry, PinchKeepsTheImagePointBetweenTheFingers) {
+  // The fingers start around screen x 240, which is image pixel 300 of 720. Doubling the image puts that point at
+  // pixel 600, so with the fingers at 250 the origin is 250 - 600.
+  EXPECT_EQ(pinchOrigin(-60, 720, 240, 1440, 250, 480), -350);
+  // The result is clamped like any origin: an edge never comes inside the screen, a small image is centered.
+  EXPECT_EQ(pinchOrigin(0, 720, 10, 1440, 400, 480), 0);
+  EXPECT_EQ(pinchOrigin(-60, 720, 240, 400, 250, 480), 40);
 }
 
 // The renderer's screen-to-panel mapping for each GfxRenderer::Orientation, restated.
@@ -108,6 +128,43 @@ TEST(ImageZoomGeometry, BlitCopiesAnyBitOffsetAndClips) {
           ASSERT_EQ(bitAt(target, targetStride, column, row), expected)
               << x << "," << y << " at " << column << "," << row;
         }
+      }
+    }
+  }
+}
+
+TEST(ImageZoomGeometry, ScaleDrawsNearestSourcePixelsAndClips) {
+  // A 37x29 source of pseudo-random bits.
+  const Size source{37, 29};
+  const int sourceStride = (source.width + 7) / 8;
+  uint8_t sourceBits[sourceStride * 29];
+  unsigned seed = 12345;
+  for (auto& byte : sourceBits) {
+    seed = seed * 1103515245u + 12345u;
+    byte = static_cast<uint8_t>(seed >> 16);
+  }
+  const auto sourceBit = [&](const int x, const int y) {
+    return (sourceBits[y * sourceStride + x / 8] >> (7 - x % 8)) & 1;
+  };
+
+  const Size target{50, 40};
+  const int targetStride = (target.width + 7) / 8;
+  // Smaller, equal and larger than the source, inside the target and across each edge.
+  const Placement cases[] = {{3, 4, {20, 13}}, {0, 0, {37, 29}},  {-30, -25, {111, 87}}, {40, 30, {30, 30}},
+                             {-5, 10, {9, 3}}, {60, 0, {10, 10}}, {5, 5, {0, 10}}};
+  for (const Placement& at : cases) {
+    uint8_t drawn[targetStride * 40];
+    memset(drawn, 0xA5, sizeof(drawn));
+    scaleBits(drawn, targetStride, target, sourceBits, sourceStride, source, at);
+    for (int y = 0; y < target.height; ++y) {
+      for (int x = 0; x < target.width; ++x) {
+        const int was = (0xA5 >> (7 - x % 8)) & 1;
+        const bool inside = x >= at.x && x < at.x + at.size.width && y >= at.y && y < at.y + at.size.height;
+        // Outside the stretched image nothing changes. Inside, the pixel comes from the same relative place.
+        const int expected =
+            inside ? sourceBit((x - at.x) * source.width / at.size.width, (y - at.y) * source.height / at.size.height)
+                   : was;
+        ASSERT_EQ((drawn[y * targetStride + x / 8] >> (7 - x % 8)) & 1, expected);
       }
     }
   }
