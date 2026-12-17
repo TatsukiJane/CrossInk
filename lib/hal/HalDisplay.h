@@ -136,9 +136,10 @@ class HalDisplay {
 
   // Shows a 1-bit frame laid out as the frame buffer with a waveform several times shorter than FAST_REFRESH, for
   // content that follows a finger. Every pixel is pushed toward its color on each frame: a moving image is pale and
-  // sharpens where it rests. Returns false and draws nothing when the panel has no such mode (use displayBuffer()).
+  // sharpens where it rests. `quick` shortens the waveform further, for a frame that moved too far to show detail.
+  // Returns false and draws nothing when the panel has no such mode (use displayBuffer()).
   // After the last frame call endMotion(); the next refresh is then a clean one.
-  bool displayMotionFrame(const uint8_t* frame);
+  bool displayMotionFrame(const uint8_t* frame, bool quick = false);
   void endMotion();
 
   // Runtime geometry passthrough
