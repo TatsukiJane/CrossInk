@@ -646,8 +646,10 @@ are configured independently and both default to **Tap & Swipe**:
 
 Tap an image in an EPUB to open it full screen. Tap again to zoom in 1.5x around
 your finger; drag to move around the zoomed image. Tap once more, or press
-**Back** or the Home key, to return to the page. Swipes and buttons still turn
-pages that are filled by an image.
+**Back** or the Home key, to return to the page. On screens that sense two
+fingers, spread them to zoom in up to 3x and pinch them to zoom out; the image
+is rough while your fingers move and is redrawn sharp when you lift them.
+Swipes and buttons still turn pages that are filled by an image.
 
 Swipe left for the next page when **Next Page** allows swipes, or swipe right
 for the previous page when **Previous Page** allows swipes. In right-to-left
